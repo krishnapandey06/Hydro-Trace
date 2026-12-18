@@ -2,10 +2,4 @@ fastapi
 uvicorn[standard]
 pandas
 numpy
-scikit-learn
-chromadb
-sentence-transformers
-langchain-chroma
-langchain-huggingface
-langchain-core
 nltk

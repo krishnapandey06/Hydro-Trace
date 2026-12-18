@@ -1,10 +1,9 @@
+from dataclasses import dataclass
+import math
 import os
-import shutil
+import re
+import numpy as np
 import pandas as pd
-
-from langchain_chroma import Chroma
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_core.documents import Document
 
 
 # --------------------------------------------------
@@ -27,70 +26,58 @@ CSV_PATH = os.path.join(
     "INGRES_Step1_Cleaned_Dataset.csv"
 )
 
-CHROMA_DB_DIR = os.path.join(
-    DATA_DIR,
-    "chroma_db"
-)
 
-COLLECTION_NAME = "ingres_groundwater"
+@dataclass
+class Document:
+    """Lightweight document container compatible with retrieval callers."""
 
-
-# --------------------------------------------------
-# EMBEDDING MODEL
-# --------------------------------------------------
-
-EMBEDDING_MODEL = HuggingFaceEmbeddings(
-    model_name="sentence-transformers/all-MiniLM-L6-v2"
-)
+    page_content: str
+    metadata: dict
+    search_text: str = ""
 
 
-# --------------------------------------------------
-# BUILD VECTOR STORE
-# --------------------------------------------------
+_INDEX_CACHE = None
 
-def build_vector_store():
 
-    print(
-        f"Loading cleaned dataset from {CSV_PATH}..."
-    )
+def _tokenize(text: str):
+    """Extract lowercase alphanumeric tokens for TF-IDF indexing."""
+    return re.findall(r"[a-z0-9]+", str(text).lower())
 
-    if not os.path.exists(CSV_PATH):
 
-        raise FileNotFoundError(
-            f"Missing source file: {CSV_PATH}"
-        )
+def _build_search_text(row) -> str:
+    """Build searchable text from actual field values so template labels don't skew TF-IDF."""
+    parts = [
+        str(row["STATE"]),
+        str(row["DISTRICT"]),
+        str(row["ASSESSMENT_UNIT"]),
+        str(row["Extraction_Category"]),
+    ]
 
-    # ----------------------------------------------
-    # REMOVE OLD VECTOR DATABASE
-    # ----------------------------------------------
+    stage = float(row["Stage_of_Ground_Water_Extraction_pct"])
+    if stage >= 100:
+        parts.append("very high groundwater extraction over exploited")
+    elif stage >= 70:
+        parts.append("high groundwater extraction semi critical")
 
-    if os.path.exists(CHROMA_DB_DIR):
+    rainfall = float(row["Rainfall_mm"])
+    if rainfall >= 2000:
+        parts.append("very high rainfall heavy rain")
+    elif rainfall >= 1200:
+        parts.append("high rainfall")
 
-        print(
-            "\nRemoving existing Chroma database..."
-        )
+    for col in ("Major_Quality_Parameters", "Other_Quality_Parameters"):
+        val = str(row[col]).strip()
+        if val and val.lower() not in {"none", "none reported", "nil", "nan", "[]"}:
+            parts.append(f"groundwater quality problem issue {val}")
 
-        shutil.rmtree(
-            CHROMA_DB_DIR
-        )
+    return " ".join(parts)
 
-    # ----------------------------------------------
-    # LOAD DATASET
-    # ----------------------------------------------
 
-    df = pd.read_csv(
-        CSV_PATH
-    )
-
+def _build_documents(df: pd.DataFrame):
+    """Create formatted groundwater profiles and metadata from the dataset."""
     documents = []
-    document_ids = []
-
-    # ----------------------------------------------
-    # CREATE DOCUMENTS
-    # ----------------------------------------------
 
     for idx, row in df.iterrows():
-
         text_profile = (
             f"State: {row['STATE']}\n"
             f"District: {row['DISTRICT']}\n"
@@ -119,122 +106,119 @@ def build_vector_store():
         )
 
         metadata = {
-            "state": str(
-                row["STATE"]
-            ).lower(),
-
-            "district": str(
-                row["DISTRICT"]
-            ).lower(),
-
-            "category": str(
-                row["Extraction_Category"]
-            ),
-
-            "stage_pct": float(
-                row[
-                    "Stage_of_Ground_Water_Extraction_pct"
-                ]
-            ),
-
+            "state": str(row["STATE"]).lower(),
+            "district": str(row["DISTRICT"]).lower(),
+            "category": str(row["Extraction_Category"]),
+            "stage_pct": float(row["Stage_of_Ground_Water_Extraction_pct"]),
             "row_id": int(idx)
         }
 
-        document = Document(
-            page_content=text_profile,
-            metadata=metadata
-        )
-
         documents.append(
-            document
+            Document(
+                page_content=text_profile,
+                metadata=metadata,
+                search_text=_build_search_text(row)
+            )
         )
 
-        # Unique ID for every dataset row
-        document_ids.append(
-            f"groundwater_{idx}"
-        )
-
-    print(
-        f"Created {len(documents)} "
-        f"document profiles."
-    )
-
-    # ----------------------------------------------
-    # CREATE VECTOR STORE
-    # ----------------------------------------------
-
-    print(
-        "Generating embeddings..."
-    )
-
-    vector_store = Chroma.from_documents(
-        documents=documents,
-        embedding=EMBEDDING_MODEL,
-        ids=document_ids,
-        collection_name=COLLECTION_NAME,
-        persist_directory=CHROMA_DB_DIR
-    )
-
-    print(
-        "\nVector Database successfully "
-        f"created at: {CHROMA_DB_DIR}"
-    )
-
-    print(
-        f"Collection: {COLLECTION_NAME}"
-    )
-
-    return vector_store
+    return documents
 
 
-# --------------------------------------------------
-# QUERY VECTOR STORE
-# --------------------------------------------------
+def build_vector_store():
+    """Build and cache an in-memory TF-IDF retrieval index from the CSV dataset."""
+    global _INDEX_CACHE
 
-def ensure_vector_store():
-    """Build the Chroma vector store if it does not exist yet."""
-    chroma_sqlite = os.path.join(CHROMA_DB_DIR, "chroma.sqlite3")
-    if not os.path.exists(chroma_sqlite):
-        build_vector_store()
+    if not os.path.exists(CSV_PATH):
+        raise FileNotFoundError(f"Missing source file: {CSV_PATH}")
+
+    df = pd.read_csv(CSV_PATH)
+    documents = _build_documents(df)
+
+    tokenized_docs = [_tokenize(doc.search_text or doc.page_content) for doc in documents]
+    vocab = {}
+    doc_freq = {}
+
+    for tokens in tokenized_docs:
+        for token in set(tokens):
+            if token not in vocab:
+                vocab[token] = len(vocab)
+            doc_freq[token] = doc_freq.get(token, 0) + 1
+
+    num_docs = len(documents)
+    num_terms = len(vocab)
+    idf = np.zeros(num_terms, dtype=np.float32)
+
+    for token, idx in vocab.items():
+        idf[idx] = math.log((1.0 + num_docs) / (1.0 + doc_freq[token])) + 1.0
+
+    matrix = np.zeros((num_docs, num_terms), dtype=np.float32)
+    for row_idx, tokens in enumerate(tokenized_docs):
+        if not tokens:
+            continue
+        counts = {}
+        for token in tokens:
+            counts[token] = counts.get(token, 0) + 1
+        doc_len = float(len(tokens))
+        for token, count in counts.items():
+            col_idx = vocab[token]
+            matrix[row_idx, col_idx] = (count / doc_len) * idf[col_idx]
+
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    matrix = matrix / norms
+
+    _INDEX_CACHE = {
+        "documents": documents,
+        "vocab": vocab,
+        "idf": idf,
+        "matrix": matrix
+    }
+
+    return _INDEX_CACHE
+
+
+def _get_index():
+    """Return the cached TF-IDF index, building it lazily on first access."""
+    if _INDEX_CACHE is None:
+        return build_vector_store()
+    return _INDEX_CACHE
 
 
 def query_vector_store(
     query_text: str,
     top_k: int = 3
 ):
-    ensure_vector_store()
+    """Return the top-k matching groundwater Document records for a query."""
+    index = _get_index()
+    documents = index["documents"]
+    if not documents or top_k <= 0:
+        return []
 
-    vector_store = Chroma(
-        collection_name=COLLECTION_NAME,
-        persist_directory=CHROMA_DB_DIR,
-        embedding_function=EMBEDDING_MODEL
-    )
+    tokens = _tokenize(query_text)
+    if not tokens:
+        return documents[:top_k]
 
-    results = vector_store.similarity_search(
-        query_text,
-        k=top_k
-    )
+    vocab = index["vocab"]
+    idf = index["idf"]
+    query_vec = np.zeros(len(vocab), dtype=np.float32)
 
-    return results
+    for token in tokens:
+        if token in vocab:
+            query_vec[vocab[token]] += idf[vocab[token]]
 
+    query_norm = float(np.linalg.norm(query_vec))
+    if query_norm == 0.0:
+        return documents[:top_k]
 
-# --------------------------------------------------
-# MAIN TEST
-# --------------------------------------------------
+    query_vec = query_vec / query_norm
+    scores = index["matrix"] @ query_vec
+    top_indices = np.argsort(scores)[::-1][:top_k]
+
+    return [documents[int(i)] for i in top_indices]
+
 
 if __name__ == "__main__":
-
-    os.makedirs(
-        DATA_DIR,
-        exist_ok=True
-    )
-
-    # Build vector store
     build_vector_store()
-
-    # ----------------------------------------------
-    # SEMANTIC SEARCH TESTS
-    # ----------------------------------------------
 
     test_queries = [
         "districts with very high groundwater extraction",
@@ -243,23 +227,12 @@ if __name__ == "__main__":
     ]
 
     for query in test_queries:
-
         print("\n==============================================")
         print("Semantic Search Query:")
         print(query)
         print("==============================================")
 
-        results = query_vector_store(
-            query,
-            top_k=5
-        )
-
+        results = query_vector_store(query, top_k=5)
         for i, doc in enumerate(results, 1):
-
-            print(
-                f"\n--- Result {i} ---"
-            )
-
-            print(
-                doc.page_content
-            )
+            print(f"\n--- Result {i} ---")
+            print(doc.page_content)
