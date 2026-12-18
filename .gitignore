@@ -1,11 +1,16 @@
 __pycache__/
 *.pyc
+*.pyo
 
 data/chroma_db/
 
 .venv/
 venv/
 .env
+.env.*
+!.env.example
 
 src/*_backup.py
 code.txt
+*.log
+.DS_Store

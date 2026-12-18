@@ -1,3 +1,13 @@
+---
+title: Hydro-Trace (INGRES)
+emoji: 💧
+colorFrom: blue
+colorTo: cyan
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # 💧 Hydro-Trace
 ### INGRES — Intelligent Groundwater Retrieval System
 

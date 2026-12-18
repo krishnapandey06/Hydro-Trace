@@ -1,0 +1,10 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+data/chroma_db
+screenshots
+src/*_backup.py
+code.txt
+.env

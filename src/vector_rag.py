@@ -191,10 +191,18 @@ def build_vector_store():
 # QUERY VECTOR STORE
 # --------------------------------------------------
 
+def ensure_vector_store():
+    """Build the Chroma vector store if it does not exist yet."""
+    chroma_sqlite = os.path.join(CHROMA_DB_DIR, "chroma.sqlite3")
+    if not os.path.exists(chroma_sqlite):
+        build_vector_store()
+
+
 def query_vector_store(
     query_text: str,
     top_k: int = 3
 ):
+    ensure_vector_store()
 
     vector_store = Chroma(
         collection_name=COLLECTION_NAME,

@@ -8,7 +8,10 @@
 // CONFIGURATION
 // ==================================================
 
-const API_URL = "http://127.0.0.1:8000";
+const API_URL =
+    window.location.port === "5500" || window.location.port === "5501"
+        ? "http://127.0.0.1:8000"
+        : window.location.origin;
 
 const DISTRICT_GEOJSON_URL =
     "https://raw.githubusercontent.com/ishawakankar/India_Districts/master/india_district.geojson";

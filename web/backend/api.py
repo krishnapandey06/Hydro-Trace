@@ -8,6 +8,7 @@ import pandas as pd
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 
@@ -26,6 +27,12 @@ PROJECT_ROOT = os.path.abspath(
 SRC_PATH = os.path.join(
     PROJECT_ROOT,
     "src"
+)
+
+FRONTEND_DIR = os.path.join(
+    PROJECT_ROOT,
+    "web",
+    "frontend"
 )
 
 sys.path.append(SRC_PATH)
@@ -53,14 +60,16 @@ app = FastAPI(
 # CORS CONFIGURATION
 # --------------------------------------------------
 
+_cors_env = os.environ.get("CORS_ORIGINS", "")
+ALLOWED_ORIGINS = (
+    [origin.strip() for origin in _cors_env.split(",") if origin.strip()]
+    if _cors_env
+    else ["*"]
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5500",
-        "http://127.0.0.1:5500",
-        "http://localhost:5501",
-        "http://127.0.0.1:5501"
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"]
@@ -108,8 +117,8 @@ def load_dataset():
 # ROOT ENDPOINT
 # --------------------------------------------------
 
-@app.get("/")
-def root():
+@app.get("/api")
+def api_info():
 
     return {
         "success": True,
@@ -294,6 +303,18 @@ def chat(request: ChatRequest):
 
 
 # --------------------------------------------------
+# SERVE FRONTEND STATIC FILES
+# --------------------------------------------------
+
+if os.path.isdir(FRONTEND_DIR):
+    app.mount(
+        "/",
+        StaticFiles(directory=FRONTEND_DIR, html=True),
+        name="frontend"
+    )
+
+
+# --------------------------------------------------
 # RUN SERVER
 # --------------------------------------------------
 
@@ -301,9 +322,12 @@ if __name__ == "__main__":
 
     import uvicorn
 
+    port = int(os.environ.get("PORT", 8000))
+    reload_enabled = os.environ.get("RELOAD", "false").lower() == "true"
+
     uvicorn.run(
         "web.backend.api:app",
-        host="127.0.0.1",
-        port=8000,
-        reload=True
+        host="0.0.0.0",
+        port=port,
+        reload=reload_enabled
     )
