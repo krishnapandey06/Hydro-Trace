@@ -11,6 +11,12 @@ def format_integer_number(value):
     return f"{float(value):,.2f}"
 
 
+def _format_location(district=None, state=None):
+    """Format district and state without rendering 'None' placeholders."""
+    parts = [str(p).strip() for p in (district, state) if p and str(p).strip().lower() != "none"]
+    return ", ".join(parts) if parts else "the requested location"
+
+
 # --------------------------------------------------
 # DISTRICT RESPONSE
 # --------------------------------------------------
@@ -35,10 +41,17 @@ def generate_district_response(
 
     extraction = highest["extraction"]
     category = highest["category"]
+    location = _format_location(district, state)
+
+    if str(category).strip().lower() in {"unknown", "none", ""} and float(extraction) == 0.0:
+        return (
+            f"Groundwater status for {location}:\n\n"
+            "Groundwater extraction and status data are not reported for this location in the INGRES dataset."
+        )
 
     return (
         f"Groundwater status for "
-        f"{district}, {state}:\n\n"
+        f"{location}:\n\n"
         f"Groundwater extraction: "
         f"{format_number(extraction)}%\n"
         f"Status: {category}"
@@ -73,6 +86,7 @@ def generate_district_field_response(
     )
 
     response = []
+    location = _format_location(district, state)
 
     # ----------------------------------------------
     # RAINFALL
@@ -92,7 +106,7 @@ def generate_district_field_response(
 
         response.append(
             f"Rainfall information for "
-            f"{district}, {state}:\n\n"
+            f"{location}:\n\n"
             f"Rainfall: "
             f"{format_number(rainfall)} mm"
         )
@@ -119,7 +133,7 @@ def generate_district_field_response(
 
         response.append(
             f"Groundwater recharge information "
-            f"for {district}, {state}:\n\n"
+            f"for {location}:\n\n"
             f"Annual groundwater recharge: "
             f"{format_integer_number(recharge)} ham"
         )
@@ -150,13 +164,19 @@ def generate_district_field_response(
             ""
         )
 
-        response.append(
-            f"Groundwater status for "
-            f"{district}, {state}:\n\n"
-            f"Groundwater extraction: "
-            f"{format_number(extraction)}%\n"
-            f"Status: {category}"
-        )
+        if str(category).strip().lower() in {"unknown", "none", ""} and float(extraction) == 0.0:
+            response.append(
+                f"Groundwater status for {location}:\n\n"
+                "Groundwater extraction and status data are not reported for this location in the INGRES dataset."
+            )
+        else:
+            response.append(
+                f"Groundwater status for "
+                f"{location}:\n\n"
+                f"Groundwater extraction: "
+                f"{format_number(extraction)}%\n"
+                f"Status: {category}"
+            )
 
     # ----------------------------------------------
     # FALLBACK
@@ -413,13 +433,24 @@ def generate_multi_field_response(
 # MAIN RESPONSE FUNCTION
 # --------------------------------------------------
 
+def _format_semantic_response(semantic_results):
+    """Summarize top semantic matches when no specific location was named."""
+    lines = ["Top matching groundwater records:\n"]
+    for doc in semantic_results[:5]:
+        content_lines = [line.strip() for line in doc.page_content.splitlines() if line.strip()]
+        summary = " | ".join(content_lines[:4])
+        lines.append(f"• {summary}")
+    return "\n".join(lines)
+
+
 def generate_response(
     intent,
     analysis,
     state=None,
     district=None,
     structured_result=None,
-    original_query=None
+    original_query=None,
+    semantic_results=None
 ):
 
     # ----------------------------------------------
@@ -443,6 +474,9 @@ def generate_response(
                 analysis,
                 state
             )
+
+        if semantic_results:
+            return _format_semantic_response(semantic_results)
 
         return (
             "No groundwater data was found "

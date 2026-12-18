@@ -212,9 +212,13 @@ def query_vector_store(
 
     query_vec = query_vec / query_norm
     scores = index["matrix"] @ query_vec
-    top_indices = np.argsort(scores)[::-1][:top_k]
+    ranked = np.argsort(scores)[::-1]
+    positive_indices = [int(i) for i in ranked if scores[i] > 0.0][:top_k]
 
-    return [documents[int(i)] for i in top_indices]
+    if positive_indices:
+        return [documents[i] for i in positive_indices]
+
+    return [documents[int(i)] for i in ranked[:top_k]]
 
 
 if __name__ == "__main__":

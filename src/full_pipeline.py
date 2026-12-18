@@ -179,6 +179,18 @@ def run_full_pipeline(query):
             )
         )
 
+        # Infer missing state from the matched district record before generating responses.
+        if (
+            not state
+            and complete_structured_result is not None
+            and not complete_structured_result.empty
+            and "STATE" in complete_structured_result.columns
+        ):
+            inferred_state = complete_structured_result.iloc[0]["STATE"]
+            if pd.notna(inferred_state) and str(inferred_state).strip():
+                state = str(inferred_state).strip()
+                analysis["states"] = [state]
+
     # --------------------------------------------------
     # RANKING FOR DISPLAY
     # --------------------------------------------------
@@ -243,7 +255,8 @@ def run_full_pipeline(query):
         state=state,
         district=district,
         structured_result=ranked_result,
-        original_query=query
+        original_query=query,
+        semantic_results=semantic_result
     )
 
     # --------------------------------------------------
@@ -251,6 +264,10 @@ def run_full_pipeline(query):
     # --------------------------------------------------
 
     return {
+
+        "state": state,
+        "district": district,
+        "intent": intent,
 
         "analysis": analysis,
 

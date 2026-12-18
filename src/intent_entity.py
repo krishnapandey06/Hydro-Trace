@@ -36,6 +36,14 @@ DISTRICT_VALUES = sorted(
     reverse=True
 )
 
+DISTRICT_ALIASES = {
+    "gurugram": "Gurgaon",
+    "bangalore": "Bengaluru (Urban)",
+    "bengaluru": "Bengaluru (Urban)",
+    "kolkata": "Kolkatta",
+    "pondicherry": "Puducherry",
+}
+
 
 # --------------------------------------------------
 # INTENT DETECTION
@@ -46,14 +54,7 @@ def detect_intent(query):
     query = str(query).lower()
 
     # Groundwater extraction
-    if (
-        "extract" in query
-        and (
-            "percent" in query
-            or "stage" in query
-            or "groundwat" in query
-        )
-    ):
+    if "extract" in query:
         return "GROUNDWATER_EXTRACTION"
 
     # Rainfall
@@ -76,11 +77,9 @@ def detect_intent(query):
 
     # Groundwater status
     if (
-        (
-            "status" in query
-            or "statu" in query
-        )
-        and "groundwat" in query
+        "status" in query
+        or "statu" in query
+        or "category" in query
     ):
         return "GROUNDWATER_STATUS"
 
@@ -243,6 +242,12 @@ def detect_entities(query):
         ):
             detected_districts.append(district)
 
+    if not detected_districts:
+        for alias, canonical in DISTRICT_ALIASES.items():
+            if entity_matches_query(alias, query):
+                detected_districts.append(canonical)
+                break
+
     return {
         "states": detected_states,
         "districts": detected_districts
@@ -258,6 +263,10 @@ def analyze_query(query):
     intent = detect_intent(query)
 
     entities = detect_entities(query)
+
+    # Default to GROUNDWATER_STATUS when a specific location is named without other keywords.
+    if intent == "UNKNOWN" and (entities["states"] or entities["districts"]):
+        intent = "GROUNDWATER_STATUS"
 
     return {
         "query": query,

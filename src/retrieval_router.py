@@ -13,7 +13,8 @@ from hybrid_retrieval import hybrid_retrieve
 def determine_retrieval_mode(
     original_query,
     normalized_query,
-    intent
+    intent,
+    has_location=False
 ):
     """
     Determines whether the query requires
@@ -91,7 +92,7 @@ def determine_retrieval_mode(
     # ----------------------------------------------
 
     if (
-        has_structured_keyword
+        (has_structured_keyword or has_location)
         and has_semantic_keyword
     ):
         return "HYBRID"
@@ -100,7 +101,7 @@ def determine_retrieval_mode(
     # STRUCTURED
     # ----------------------------------------------
 
-    if has_structured_keyword:
+    if has_structured_keyword or has_location:
         return "STRUCTURED"
 
     # ----------------------------------------------
@@ -175,7 +176,8 @@ def route_query(query):
     mode = determine_retrieval_mode(
         original_query=query,
         normalized_query=normalized_query,
-        intent=intent
+        intent=intent,
+        has_location=bool(states or districts)
     )
 
     # ----------------------------------------------
